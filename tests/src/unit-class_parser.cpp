@@ -16,6 +16,8 @@ using nlohmann::json;
 #endif
 
 #include <valarray>
+#include <fstream>
+#include <cstdio>
 
 namespace
 {
@@ -1750,5 +1752,81 @@ TEST_CASE("parser class")
         json _;
         CHECK_THROWS_WITH_AS(_ = json::parse("/a", nullptr, true, true), "[json.exception.parse_error.101] parse error at line 1, column 2: syntax error while parsing value - invalid comment; expecting '/' or '*' after '/'; last read: '/a'", json::parse_error);
         CHECK_THROWS_WITH_AS(_ = json::parse("/*", nullptr, true, true), "[json.exception.parse_error.101] parse error at line 1, column 3: syntax error while parsing value - invalid comment; missing closing '*/'; last read: '/*<U+0000>'", json::parse_error);
+    }
+
+    SECTION("parse_config_file")
+    {
+        const auto tmpfile = []() -> std::string
+        {
+            char name[] = "/tmp/json_test_XXXXXX";
+            const int fd = mkstemp(name);
+            if (fd != -1)
+            {
+                close(fd);
+            }
+            return name;
+        };
+
+        SECTION("successful parse")
+        {
+            const std::string filename = tmpfile();
+            std::ofstream f(filename);
+            f << "{\"foo\": 1, \"bar\": [1, 2, 3]}" << std::endl;
+            f.close();
+            const json j = json::parse_config_file(filename);
+            CHECK(j == json({{"foo", 1}, {"bar", {1, 2, 3}}}));
+            std::remove(filename.c_str());
+        }
+
+        SECTION("file not found")
+        {
+            json _;
+            CHECK_THROWS_WITH_AS(_ = json::parse_config_file("/nonexistent/path/file.json"), "[json.exception.parse_error.101] parse error: cannot open file '/nonexistent/path/file.json'", json::parse_error);
+        }
+
+        SECTION("parse error with line and column")
+        {
+            const std::string filename = tmpfile();
+            std::ofstream f(filename);
+            f << "{\n  \"key\": invalid\n}" << std::endl;
+            f.close();
+            json _;
+            CHECK_THROWS_WITH_AS(_ = json::parse_config_file(filename), "[json.exception.parse_error.101] parse error at line 2, column 10", json::parse_error);
+            CHECK_THROWS_WITH_AS(_ = json::parse_config_file(filename), "in file '" + filename + "'", json::parse_error);
+            std::remove(filename.c_str());
+        }
+
+        SECTION("allow exceptions false")
+        {
+            const std::string filename = tmpfile();
+            std::ofstream f(filename);
+            f << "{invalid}" << std::endl;
+            f.close();
+            const json j = json::parse_config_file(filename, nullptr, false);
+            CHECK(j.is_discarded());
+            std::remove(filename.c_str());
+        }
+
+        SECTION("ignore comments")
+        {
+            const std::string filename = tmpfile();
+            std::ofstream f(filename);
+            f << "{/* comment */\"foo\": 1}" << std::endl;
+            f.close();
+            const json j = json::parse_config_file(filename, nullptr, true, true);
+            CHECK(j == json({{"foo", 1}}));
+            std::remove(filename.c_str());
+        }
+
+        SECTION("ignore trailing commas")
+        {
+            const std::string filename = tmpfile();
+            std::ofstream f(filename);
+            f << "{\"foo\": 1,}" << std::endl;
+            f.close();
+            const json j = json::parse_config_file(filename, nullptr, true, false, true);
+            CHECK(j == json({{"foo", 1}}));
+            std::remove(filename.c_str());
+        }
     }
 }
