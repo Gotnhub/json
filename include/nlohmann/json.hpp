@@ -24,6 +24,7 @@
 #include <initializer_list> // initializer_list
 #ifndef JSON_NO_IO
     #include <iosfwd> // istream, ostream
+    #include <fstream> // ifstream
 #endif  // JSON_NO_IO
 #include <iterator> // random_access_iterator_tag
 #include <memory> // unique_ptr
@@ -4081,6 +4082,52 @@ class basic_json // NOLINT(cppcoreguidelines-special-member-functions,hicpp-spec
         basic_json result;
         parser(i.get(), std::move(cb), allow_exceptions, ignore_comments, ignore_trailing_commas).parse(true, result); // cppcheck-suppress[accessMoved]
         return result;
+    }
+
+    JSON_HEDLEY_WARN_UNUSED_RESULT
+    static basic_json parse_config_file(const std::string& filename,
+                                        parser_callback_t cb = nullptr,
+                                        const bool allow_exceptions = true,
+                                        const bool ignore_comments = false,
+                                        const bool ignore_trailing_commas = false)
+    {
+        std::ifstream file(filename);
+        if (!file.is_open())
+        {
+            if (allow_exceptions)
+            {
+                JSON_THROW(parse_error::create(101, 0, "cannot open file '" + filename + "'", nullptr));
+            }
+            return basic_json::value_t::discarded;
+        }
+
+        try
+        {
+            return parse(file, cb, allow_exceptions, ignore_comments, ignore_trailing_commas);
+        }
+        catch (const parse_error& e)
+        {
+            if (allow_exceptions)
+            {
+                const std::string what_msg = e.what();
+                const auto at_line_pos = what_msg.find(" at line ");
+                const auto comma_pos = what_msg.find(", column ", at_line_pos);
+                const auto colon_pos = what_msg.find(": ", comma_pos);
+                if (at_line_pos != std::string::npos && comma_pos != std::string::npos && colon_pos != std::string::npos)
+                {
+                    const std::size_t line = static_cast<std::size_t>(std::stoull(what_msg.substr(at_line_pos + 9, comma_pos - at_line_pos - 9))) - 1;
+                    const std::size_t column = static_cast<std::size_t>(std::stoull(what_msg.substr(comma_pos + 9, colon_pos - comma_pos - 9)));
+                    const std::string error_details = what_msg.substr(colon_pos + 2);
+                    detail::position_t pos;
+                    pos.lines_read = line;
+                    pos.chars_read_current_line = column;
+                    pos.chars_read_total = e.byte;
+                    JSON_THROW(parse_error::create(e.id, pos, "in file '" + filename + "': " + error_details, nullptr));
+                }
+                JSON_THROW(parse_error::create(e.id, e.byte, "in file '" + filename + "': " + what_msg, nullptr));
+            }
+            return basic_json::value_t::discarded;
+        }
     }
 
     /// @brief check if the input is valid JSON
