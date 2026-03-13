@@ -23,6 +23,7 @@
 #include <functional> // hash, less
 #include <initializer_list> // initializer_list
 #ifndef JSON_NO_IO
+    #include <fstream> // ifstream
     #include <iosfwd> // istream, ostream
 #endif  // JSON_NO_IO
 #include <iterator> // random_access_iterator_tag
@@ -4082,6 +4083,64 @@ class basic_json // NOLINT(cppcoreguidelines-special-member-functions,hicpp-spec
         parser(i.get(), std::move(cb), allow_exceptions, ignore_comments, ignore_trailing_commas).parse(true, result); // cppcheck-suppress[accessMoved]
         return result;
     }
+
+#ifndef JSON_NO_IO
+    /// @brief parse from a file path with relaxed parsing (comments and trailing commas allowed by default)
+    /// @param path the path to the JSON file
+    /// @param cb optional parser callback function
+    /// @param allow_exceptions whether to throw exceptions on parse errors
+    /// @param ignore_comments whether to ignore // and /* */ comments (default: true)
+    /// @param ignore_trailing_commas whether to ignore trailing commas (default: true)
+    /// @return parsed JSON value
+    /// @throw parse_error if the file cannot be opened or the content is not valid JSON
+    template<typename PathType>
+    JSON_HEDLEY_WARN_UNUSED_RESULT
+    static basic_json parse_file(PathType&& path,
+                                 parser_callback_t cb = nullptr,
+                                 const bool allow_exceptions = true,
+                                 const bool ignore_comments = true,
+                                 const bool ignore_trailing_commas = true)
+    {
+        std::ifstream file(std::forward<PathType>(path));
+        if (!file.is_open())
+        {
+            std::string path_str;
+#if JSON_HAS_FILESYSTEM || JSON_HAS_EXPERIMENTAL_FILESYSTEM
+            if constexpr (std::is_same_v<std::decay_t<PathType>, detail::std_fs::path> ||
+                          std::is_constructible_v<std::string, PathType>)
+#endif
+            {
+                path_str = detail::concat("file '", path, "'");
+            }
+#if JSON_HAS_FILESYSTEM || JSON_HAS_EXPERIMENTAL_FILESYSTEM
+            else
+            {
+                path_str = "file";
+            }
+#endif
+            JSON_THROW(parse_error::create(102, 0, detail::concat("could not open ", path_str, " for reading"), nullptr));
+        }
+
+        basic_json result;
+        try
+        {
+            parser(detail::input_adapter(file), std::move(cb), allow_exceptions, ignore_comments, ignore_trailing_commas).parse(true, result);
+        }
+        catch (const parse_error& e)
+        {
+            std::string path_str;
+#if JSON_HAS_FILESYSTEM || JSON_HAS_EXPERIMENTAL_FILESYSTEM
+            if constexpr (std::is_same_v<std::decay_t<PathType>, detail::std_fs::path> ||
+                          std::is_constructible_v<std::string, PathType>)
+#endif
+            {
+                path_str = detail::concat(" in file '", path, "'");
+            }
+            JSON_THROW(parse_error::create(e.id, e.byte, detail::concat(e.what(), path_str), nullptr));
+        }
+        return result;
+    }
+#endif  // JSON_NO_IO
 
     /// @brief check if the input is valid JSON
     /// @sa https://json.nlohmann.me/api/basic_json/accept/
