@@ -20,6 +20,7 @@
 
 #include <algorithm> // all_of, find, for_each
 #include <cstddef> // nullptr_t, ptrdiff_t, size_t
+#include <fstream> // ifstream
 #include <functional> // hash, less
 #include <initializer_list> // initializer_list
 #ifndef JSON_NO_IO
@@ -4212,6 +4213,44 @@ class basic_json // NOLINT(cppcoreguidelines-special-member-functions,hicpp-spec
                ? parser(std::move(ia), nullptr, true, ignore_comments, ignore_trailing_commas).sax_parse(sax, strict)
                // NOLINTNEXTLINE(hicpp-move-const-arg,performance-move-const-arg)
                : detail::binary_reader<basic_json, decltype(ia), SAX>(std::move(ia), format).sax_parse(format, sax, strict);
+    }
+
+    /// @brief deserialize from file with relaxed parsing (allows comments and trailing commas)
+    /// @sa https://json.nlohmann.me/api/basic_json/parse/
+    template<typename FilePathType>
+    JSON_HEDLEY_WARN_UNUSED_RESULT
+    static basic_json parse_file(FilePathType&& file_path,
+                                 parser_callback_t cb = nullptr,
+                                 const bool allow_exceptions = true,
+                                 const bool ignore_comments = true,
+                                 const bool ignore_trailing_commas = true)
+    {
+        std::ifstream file(std::forward<FilePathType>(file_path));
+        if (!file.is_open())
+        {
+            if (allow_exceptions)
+            {
+                JSON_THROW(other_error::create(503, detail::concat("unable to open file: ", std::forward<FilePathType>(file_path)), nullptr));
+            }
+            return basic_json();
+        }
+
+        basic_json result;
+        try
+        {
+            parser(detail::input_adapter(file), std::move(cb), allow_exceptions, ignore_comments, ignore_trailing_commas).parse(true, result);
+        }
+        catch (const parse_error& e)
+        {
+            if (allow_exceptions)
+            {
+                // Re-throw with file path information
+                const std::string what = detail::concat("file: ", std::forward<FilePathType>(file_path), ", ", e.what());
+                JSON_THROW(other_error::create(504, what, nullptr));
+            }
+            return basic_json();
+        }
+        return result;
     }
 #ifndef JSON_NO_IO
     /// @brief deserialize from stream
